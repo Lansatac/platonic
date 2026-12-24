@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using NUnit.Framework;
-using UnityEditor;
+using UnityEngine;
 using Platonic.Collections;
 using Platonic.Core;
 using Platonic.UIToolkit;
@@ -12,29 +12,36 @@ namespace Platonic.Editor.Tests.UIToolkit
 {
     public class BindingTests
     {
-        private sealed class TestWindow : EditorWindow { }
-
         private sealed class StubVersioned<T> : IVersionedValue<T>
         {
             public ulong Version { get; set; }
             public T Value { get; set; } = default!;
         }
 
-        private TestWindow? _window;
+        private GameObject? _documentObject;
+        private PanelSettings? _panelSettings;
 
-        /// <summary>A root that is really attached to a panel, so attach/detach events fire.</summary>
+        /// <summary>
+        /// A root that is really attached to a panel, so attach/detach events fire. Uses a runtime
+        /// UIDocument panel rather than an EditorWindow: no native window, so it also works on agents
+        /// without a usable GPU swap chain.
+        /// </summary>
         private VisualElement CreateAttachedRoot()
         {
-            _window = EditorWindow.CreateInstance<TestWindow>();
-            _window.Show();
-            return _window.rootVisualElement;
+            _panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
+            _documentObject = new GameObject("BindingTests_UIDocument");
+            var document = _documentObject.AddComponent<UIDocument>();
+            document.panelSettings = _panelSettings;
+            return document.rootVisualElement;
         }
 
         [TearDown]
         public void TearDown()
         {
-            if (_window != null) _window.Close();
-            _window = null;
+            if (_documentObject != null) UnityEngine.Object.DestroyImmediate(_documentObject);
+            if (_panelSettings != null) UnityEngine.Object.DestroyImmediate(_panelSettings);
+            _documentObject = null;
+            _panelSettings = null;
             BindingRunner.Clear();
         }
 

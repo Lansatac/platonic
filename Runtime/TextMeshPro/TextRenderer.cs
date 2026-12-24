@@ -16,6 +16,9 @@ namespace Platonic.Render
 
         [SerializeField] private string FormatString = "{0}";
 
+        // Passes integers to FormatString unformatted, so a signed section such as "{0:+#;-#;0}" can read the sign.
+        [SerializeField] private bool FormatRawNumbers;
+
         [SerializeField] private List<SerializableFieldName>? FieldsToWatch;
 
         private readonly List<IFieldName> _fieldsToWatch = new();
@@ -54,7 +57,7 @@ namespace Platonic.Render
                     if (Data.HasField(fieldName))
                     {
                         var value = Data.GetField(fieldName).Value;
-                        args.Add(value is int intValue
+                        args.Add(value is int intValue && !FormatRawNumbers
                             ? intValue.ToString("N0", CultureInfo.CurrentCulture)
                             : value);
                     }

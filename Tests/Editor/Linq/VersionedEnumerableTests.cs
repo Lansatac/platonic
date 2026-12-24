@@ -220,5 +220,47 @@ namespace Platonic.Editor.Tests.Linq
 
             Assert.That(result.Value, Is.SameAs(result));
         }
+
+        [Test]
+        public void VersionedSelectMany_WithVersionedCollections_ChangesVersionWhenInnerCollectionChanges()
+        {
+            var outer = new VersionedDictionary<int, VersionedDictionary<int, string>>();
+            var inner = new VersionedDictionary<int, string>();
+            outer[1] = inner;
+
+            var result = outer.VersionedSelectMany(kvp => kvp.Value, d => d.Values);
+
+            var beforeInnerChange = result.Version;
+            Assert.That(result.ToArray(), Is.Empty);
+
+            inner[10] = "a";
+            Assert.That(result.Version, Is.Not.EqualTo(beforeInnerChange));
+            Assert.That(result.ToArray(), Is.EqualTo(new[] { "a" }));
+
+            var beforeInnerUpdate = result.Version;
+            inner[10] = "b";
+            Assert.That(result.Version, Is.Not.EqualTo(beforeInnerUpdate));
+            Assert.That(result.ToArray(), Is.EqualTo(new[] { "b" }));
+
+            var beforeOuterChange = result.Version;
+            outer[2] = new VersionedDictionary<int, string> { [20] = "c" };
+            Assert.That(result.Version, Is.Not.EqualTo(beforeOuterChange));
+            Assert.That(result.ToArray(), Is.EquivalentTo(new[] { "b", "c" }));
+        }
+
+        [Test]
+        public void VersionedSelectMany_WithVersionedCollections_VersionIsStableWithoutChanges()
+        {
+            var outer = new VersionedDictionary<int, VersionedDictionary<int, string>>();
+            outer[1] = new VersionedDictionary<int, string> { [10] = "a" };
+            outer[2] = new VersionedDictionary<int, string> { [20] = "b" };
+
+            var result = outer.VersionedSelectMany(kvp => kvp.Value, d => d.Values);
+
+            var first = result.Version;
+            result.ToArray();
+            Assert.That(result.Version, Is.EqualTo(first));
+            Assert.That(result.Version, Is.Not.EqualTo(Versions.None));
+        }
     }
 }

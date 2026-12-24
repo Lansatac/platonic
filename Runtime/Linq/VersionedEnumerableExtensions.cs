@@ -17,10 +17,30 @@ namespace Platonic.Linq
             return new VersionedSelector<TSource, TTarget>(source, selector);
         }
 
+        /// <summary>
+        /// Flattens plain inner sequences. The result's version is the source's version only, so it does not
+        /// change when an inner sequence changes in place. Use the <see cref="IVersioned"/> overload for nested
+        /// versioned collections.
+        /// </summary>
         public static IVersionedEnumerable<TResult> VersionedSelectMany<TSource, TResult>(
             this IVersionedEnumerable<TSource> source, Func<TSource, IEnumerable<TResult>> selector)
         {
             return new VersionedSelectManyImpl<TSource, TResult>(source, selector);
+        }
+
+        /// <summary>
+        /// Flattens versioned inner collections. The result's version combines the source's version with every
+        /// inner collection's version, so a change inside any inner collection changes the result's version.
+        /// Reading the version enumerates the source.
+        /// </summary>
+        public static IVersionedEnumerable<TResult> VersionedSelectMany<TSource, TCollection, TResult>(
+            this IVersionedEnumerable<TSource> source,
+            Func<TSource, TCollection> collectionSelector,
+            Func<TCollection, IEnumerable<TResult>> resultSelector)
+            where TCollection : IVersioned
+        {
+            return new VersionedNestedSelectManyImpl<TSource, TCollection, TResult>(source, collectionSelector,
+                resultSelector);
         }
 
         public static IVersionedEnumerable<TSource> VersionedWhere<TSource>(
@@ -193,6 +213,58 @@ namespace Platonic.Linq
             public override ulong Version => _source.Version;
 
             protected override IEnumerable<TResult> GetUncached() => _uncachedSource.SelectMany(_selector);
+        }
+
+        private sealed class VersionedNestedSelectManyImpl<TSource, TCollection, TResult>
+            : CachedVersionedEnumerable<TResult>
+            where TCollection : IVersioned
+        {
+            private readonly IVersionedEnumerable<TSource> _source;
+            private readonly IEnumerable<TSource> _uncachedSource;
+            private readonly Func<TSource, TCollection> _collectionSelector;
+            private readonly Func<TCollection, IEnumerable<TResult>> _resultSelector;
+
+            public VersionedNestedSelectManyImpl(
+                IVersionedEnumerable<TSource> source,
+                Func<TSource, TCollection> collectionSelector,
+                Func<TCollection, IEnumerable<TResult>> resultSelector)
+            {
+                _source = source;
+                _uncachedSource = source is ICachingVersionedEnumerable<TSource> cachingSource
+                    ? cachingSource.Uncached
+                    : source;
+                _collectionSelector = collectionSelector;
+                _resultSelector = resultSelector;
+            }
+
+            // The source's version covers inner collections being added, removed or replaced; each inner
+            // collection's version covers changes inside it. The two are mixed into one value so that any
+            // single change produces a different version. The mix is not monotonic, only distinct.
+            public override ulong Version
+            {
+                get
+                {
+                    var version = _source.Version;
+                    foreach (var item in _source)
+                    {
+                        version = Combine(version, _collectionSelector(item).Version);
+                    }
+
+                    // Versions.None is reserved for "never had a value" by versioned consumers.
+                    return version == Versions.None ? Versions.Initial : version;
+                }
+            }
+
+            private static ulong Combine(ulong seed, ulong value)
+            {
+                unchecked
+                {
+                    return seed ^ (value + 0x9E3779B97F4A7C15ul + (seed << 6) + (seed >> 2));
+                }
+            }
+
+            protected override IEnumerable<TResult> GetUncached() =>
+                _uncachedSource.SelectMany(item => _resultSelector(_collectionSelector(item)));
         }
 
         private sealed class VersionedFilter<TSource> : CachedVersionedEnumerable<TSource>

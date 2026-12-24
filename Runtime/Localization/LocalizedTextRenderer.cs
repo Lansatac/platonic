@@ -36,6 +36,9 @@ namespace Platonic.Localization
 
         private readonly List<ResolvedBinding> _resolved = new();
         private ulong _cachedFieldVersions;
+        private bool _subscribed;
+
+        private bool AllVariablesBound => _resolved.Count == _bindings.Count;
 
         protected override void ProviderAwake()
         {
@@ -47,17 +50,34 @@ namespace Platonic.Localization
 
         protected override void ProviderOnEnable()
         {
-            if (_localizedString != null)
+            if (_localizedString != null && AllVariablesBound)
             {
-                _localizedString.StringChanged += OnStringChanged;
+                SetSubscribed(true);
                 _localizedString.RefreshString();
             }
         }
 
         private void OnDisable()
         {
-            if (_localizedString != null)
+            SetSubscribed(false);
+        }
+
+        private void SetSubscribed(bool subscribed)
+        {
+            if (_localizedString == null || _subscribed == subscribed) return;
+
+            if (subscribed)
+                _localizedString.StringChanged += OnStringChanged;
+            else
                 _localizedString.StringChanged -= OnStringChanged;
+            _subscribed = subscribed;
+        }
+
+        private void OnUnbound()
+        {
+            SetSubscribed(false);
+            if (Text != null)
+                Text.text = string.Empty;
         }
 
         protected override void OnDataChanged()
@@ -65,7 +85,11 @@ namespace Platonic.Localization
             _cachedFieldVersions = Versions.None;
             _resolved.Clear();
 
-            if (_localizedString == null || Data == null) return;
+            if (_localizedString == null || Data == null)
+            {
+                OnUnbound();
+                return;
+            }
 
             foreach (var binding in _bindings)
             {
@@ -91,11 +115,25 @@ namespace Platonic.Localization
                 _localizedString[binding.VariableName] = variable;
                 _resolved.Add(new ResolvedBinding { FieldName = fieldName, Variable = variable });
             }
+
+            if (!AllVariablesBound)
+            {
+                OnUnbound();
+                return;
+            }
+
+            // Subscribing starts a load whose completion formats the string, so subscribe only once every variable is bound.
+            if (!isActiveAndEnabled) return;
+
+            SetSubscribed(true);
+            _cachedFieldVersions = CalculateFieldVersions();
+            if (_bindings.Count > 0)
+                _localizedString.RefreshString();
         }
 
         protected override void ProviderLateUpdate()
         {
-            if (_localizedString == null || Data == null) return;
+            if (_localizedString == null || Data == null || !AllVariablesBound) return;
 
             var versions = CalculateFieldVersions();
             if (_cachedFieldVersions == versions) return;
